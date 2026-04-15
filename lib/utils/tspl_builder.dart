@@ -49,7 +49,9 @@ class TsplBuilder {
     int yMultiplier = 1,
   }) {
     final escaped = content.replaceAll('"', '\\"');
-    _buf.writeln('TEXT $x,$y,"$font",$rotation,$xMultiplier,$yMultiplier,"$escaped"');
+    _buf.writeln(
+      'TEXT $x,$y,"$font",$rotation,$xMultiplier,$yMultiplier,"$escaped"',
+    );
     return this;
   }
 
@@ -68,7 +70,8 @@ class TsplBuilder {
   }) {
     final read = readable ? 1 : 0;
     _buf.writeln(
-        'BARCODE $x,$y,"$codeType",$height,$read,$rotation,$narrow,$wide,"$data"');
+      'BARCODE $x,$y,"$codeType",$height,$read,$rotation,$narrow,$wide,"$data"',
+    );
     return this;
   }
 
@@ -81,8 +84,7 @@ class TsplBuilder {
     String eccLevel = 'M',
     int rotation = 0,
   }) {
-    _buf.writeln(
-        'QRCODE $x,$y,$eccLevel,$cellWidth,A,$rotation,"$data"');
+    _buf.writeln('QRCODE $x,$y,$eccLevel,$cellWidth,A,$rotation,"$data"');
     return this;
   }
 
@@ -109,7 +111,11 @@ class TsplBuilder {
 
   // ── Factory helpers ────────────────────────────────────────────────────────
 
-  /// Build a standard item label (57 × 32 mm, 203 dpi).
+  /// Build a standard item label.
+  ///
+  /// [widthMm] is the width of a SINGLE label column (not total paper width).
+  /// [heightMm] is the height of a single label row.
+  /// For 3 columns of 30mm each, pass widthMm=30, columns=3 → total 90mm.
   static String buildItemLabel({
     required String itemCode,
     required String itemName,
@@ -121,19 +127,24 @@ class TsplBuilder {
     int copies = 1,
     double speed = 4,
     int darkness = 8,
+    bool allowMultiline = false,
+    bool allowPrice = false,
   }) {
     // 203 dpi → 8 dots per mm
     const dpi = 8;
-    
+
+    // Total paper width = single column width × number of columns
+    final double totalWidthMm = widthMm * columns;
+
     final builder = TsplBuilder()
-        .size(widthMm: widthMm, heightMm: heightMm)
+        .size(widthMm: totalWidthMm, heightMm: heightMm)
         .gap(gapMm: 3)
         .speed(speed)
         .darkness(darkness)
         .direction();
 
-    final double colWidthMm = widthMm / columns;
-    final int colWidthDots = (colWidthMm * dpi).toInt();
+    // Column width in dots — widthMm IS the per-column width
+    final int colWidthDots = (widthMm * dpi).toInt();
 
     for (int i = 0; i < copies; i += columns) {
       builder.cls(); // Form feed blank slate
@@ -143,37 +154,73 @@ class TsplBuilder {
         int offsetX = c * colWidthDots;
         // The safe draw area for text
         int safeX = offsetX + 10;
-        
-        // Item name – truncate heavily if columns > 1
-        int maxNameLen = columns > 1 ? 15 : 28;
-        String truncName = itemName.length > maxNameLen ? '${itemName.substring(0, maxNameLen)}...' : itemName;
 
-        builder.text(
-          x: safeX,
-          y: 10,
-          content: truncName,
-          font: columns > 1 ? '3' : '4', // Smaller font if grid is small
-          xMultiplier: 1,
-          yMultiplier: 1,
-        )
-        .text(
-          x: safeX,
-          y: 35,
-          content: itemCode,
-          font: '3',
-          xMultiplier: 1,
-          yMultiplier: 1,
-        )
-        .barcode(
-          x: safeX,
-          y: 60,
-          data: barcode,
-          codeType: '128',
-          height: columns > 1 ? 40 : 60,
-          readable: true,
-        );
+        // Item name – truncate heavily if columns > 1 unless multiline is on
+        if (allowMultiline && itemName.length > (columns > 1 ? 15 : 28)) {
+          // Split into 2 lines for TSPL
+          String line1 = itemName;
+          String? line2;
+          int splitAt = columns > 1 ? 15 : 28;
 
-        if (price != null) {
+          if (itemName.length > splitAt) {
+            // Find last space before splitAt
+            int lastSpace = itemName.lastIndexOf(' ', splitAt);
+            if (lastSpace == -1) lastSpace = splitAt;
+            line1 = itemName.substring(0, lastSpace);
+            line2 = itemName.substring(lastSpace).trim();
+            if (line2.length > splitAt)
+              line2 = '${line2.substring(0, splitAt - 3)}...';
+          }
+
+          builder.text(
+            x: safeX,
+            y: 10,
+            content: line1,
+            font: columns > 1 ? '3' : '4',
+          );
+          if (line2 != null) {
+            builder.text(
+              x: safeX,
+              y: columns > 1 ? 30 : 40,
+              content: line2,
+              font: columns > 1 ? '3' : '4',
+            );
+          }
+        } else {
+          int maxNameLen = columns > 1 ? 15 : 28;
+          String truncName = itemName.length > maxNameLen
+              ? '${itemName.substring(0, maxNameLen)}...'
+              : itemName;
+
+          builder.text(
+            x: safeX,
+            y: 10,
+            content: truncName,
+            font: columns > 1 ? '3' : '4',
+            xMultiplier: 1,
+            yMultiplier: 1,
+          );
+        }
+
+        builder
+            .text(
+              x: safeX,
+              y: allowMultiline ? (columns > 1 ? 55 : 75) : 35,
+              content: itemCode,
+              font: '3',
+              xMultiplier: 1,
+              yMultiplier: 1,
+            )
+            .barcode(
+              x: safeX,
+              y: allowMultiline ? (columns > 1 ? 80 : 105) : 60,
+              data: barcode,
+              codeType: '128',
+              height: columns > 1 ? (allowMultiline ? 30 : 40) : 60,
+              readable: true,
+            );
+
+        if ((price != null) && (allowPrice)) {
           builder.text(
             x: safeX,
             y: (heightMm * dpi).toInt() - 28, // Near bottom edge

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:barcode_widget/barcode_widget.dart';
+import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
+import '../providers/app_state.dart';
 import '../models/item.dart';
 
 /// Canvas-based label preview widget that simulates how the printed label
@@ -20,6 +23,10 @@ class LabelPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final state = context.watch<AppState>();
+    final allowMultiline = state.allowMultiline;
+    final allowPrice = state.allowPrice;
+
     final pxW = widthMm * scale;
     final pxH = heightMm * scale;
     final barcode = item.barcode ?? item.itemCode;
@@ -50,23 +57,21 @@ class LabelPreview extends StatelessWidget {
               Text(
                 item.itemName,
                 style: TextStyle(
-                  fontSize: 7 * scale / 3,
+                  fontSize: 6.5 * scale / 3,
                   fontWeight: FontWeight.bold,
                   color: Colors.black,
+                  height: 1.1,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: allowMultiline ? 2 : 1,
+                overflow: TextOverflow.clip,
               ),
               Text(
                 item.itemCode,
-                style: TextStyle(
-                  fontSize: 5.5 * scale / 3,
-                  color: Colors.black54,
-                ),
+                style: TextStyle(fontSize: 6 * scale / 3, color: Colors.black),
                 maxLines: 1,
-                overflow: TextOverflow.ellipsis,
               ),
-              const Spacer(),
+
+              const SizedBox(height: 1),
               // Barcode
               Expanded(
                 flex: 5,
@@ -74,7 +79,7 @@ class LabelPreview extends StatelessWidget {
                   child: BarcodeWidget(
                     barcode: Barcode.code128(),
                     data: barcode,
-                    drawText: true,
+                    drawText: false,
                     textPadding: 2,
                     style: TextStyle(
                       fontSize: 4.5 * scale / 3,
@@ -87,6 +92,19 @@ class LabelPreview extends StatelessWidget {
                   ),
                 ),
               ),
+              if (item.standardRate != null && item.standardRate! > 0 && allowPrice) ...[
+                const SizedBox(height: 1),
+                Text(
+                  'Rp ${NumberFormat.decimalPattern('id').format(item.standardRate)}',
+                  style: TextStyle(
+                    fontSize: 6.5 * scale / 3,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
+                  maxLines: allowMultiline ? 2 : 1,
+                  overflow: TextOverflow.clip,
+                ),
+              ],
             ],
           ),
         ),

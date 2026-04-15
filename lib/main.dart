@@ -56,11 +56,11 @@ class BarcodePrinterApp extends StatelessWidget {
         fillColor: brightness == Brightness.light ? Colors.white : null,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: base.outlineVariant.withOpacity(0.5)),
+          borderSide: BorderSide(color: base.outlineVariant.withValues(alpha: 0.5)),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
-          borderSide: BorderSide(color: base.outlineVariant.withOpacity(0.5)),
+          borderSide: BorderSide(color: base.outlineVariant.withValues(alpha: 0.5)),
         ),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
@@ -70,7 +70,7 @@ class BarcodePrinterApp extends StatelessWidget {
         color: brightness == Brightness.light ? Colors.white : null,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: base.outlineVariant.withOpacity(0.5)),
+          side: BorderSide(color: base.outlineVariant.withValues(alpha: 0.5)),
         ),
       ),
       appBarTheme: AppBarTheme(
@@ -83,7 +83,7 @@ class BarcodePrinterApp extends StatelessWidget {
       searchBarTheme: SearchBarThemeData(
         elevation: const WidgetStatePropertyAll(0),
         backgroundColor: WidgetStatePropertyAll(brightness == Brightness.light ? Colors.white : base.surfaceContainerHighest),
-        side: WidgetStatePropertyAll(BorderSide(color: base.outlineVariant.withOpacity(0.5))),
+        side: WidgetStatePropertyAll(BorderSide(color: base.outlineVariant.withValues(alpha: 0.5))),
       ),
     );
   }
@@ -137,7 +137,7 @@ class _MainShellState extends State<MainShell> {
               color: Colors.white,
               border: Border(
                 right: BorderSide(
-                  color: colorScheme.outlineVariant.withOpacity(0.5),
+                  color: colorScheme.outlineVariant.withValues(alpha: 0.5),
                   width: 1,
                 ),
               ),

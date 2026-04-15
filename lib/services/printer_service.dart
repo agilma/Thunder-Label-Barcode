@@ -1,11 +1,20 @@
+// ignore_for_file: avoid_print
 import 'dart:io';
 import 'dart:ffi';
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:win32/win32.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
-/// Windows raw printer service using Win32 API (StartDocPrinter / WritePrinter).
-/// Sends raw TSPL bytes directly to the printer without GDI rendering.
+/// Windows printer service.
+///
+/// Primary method: [printLabelGdi] — renders a PDF label and sends it through
+/// the Windows GDI print pipeline (works with ALL printers including Niimbot B1).
+///
+/// Legacy method: [printRaw] / [printTspl] — sends raw TSPL bytes directly
+/// (only works with printers that support TSPL such as TSC, Godex, etc.).
 class PrinterService {
   // ── Printer enumeration ───────────────────────────────────────────────────
 
@@ -114,9 +123,226 @@ class PrinterService {
     return printers;
   }
 
-  // ── Raw print ─────────────────────────────────────────────────────────────
+  // ── GDI-based PDF printing (works with ALL printers) ─────────────────────
+
+  /// Print a label via the Windows GDI pipeline.
+  ///
+  /// Builds a PDF to match the physical label dimensions and sends it through
+  /// the Windows printer driver — the same path as "Test Page".
+  static Future<bool> printLabelGdi({
+    required String printerName,
+    required String itemCode,
+    required String itemName,
+    required String barcode,
+    String? price,
+    double widthMm = 57,
+    double heightMm = 32,
+    int columns = 1,
+    int copies = 1,
+    double gapMm = 2,
+    double pageWidthMm = 0, // 0 = auto-calculate from columns
+    double xOffsetMm = 0, // manual X offset in mm
+    bool allowMultiline = false,
+    bool allowPrice = false,
+  }) async {
+    // Load Unicode-compatible fonts
+    final fontRegular = await PdfGoogleFonts.robotoRegular();
+    final fontBold = await PdfGoogleFonts.robotoBold();
+    final fontName = await PdfGoogleFonts.robotoCondensedBold();
+
+    // Find the target printer
+    final printers = await Printing.listPrinters();
+    final targetPrinter = printers
+        .where((p) => p.name == printerName)
+        .firstOrNull;
+
+    if (targetPrinter == null) {
+      throw PrinterException(
+        'Printer "$printerName" not found. Available: ${printers.map((p) => p.name).join(", ")}',
+      );
+    }
+
+    // Cell dimensions
+    final double cellW = widthMm;
+    final double cellH = heightMm;
+    final bool isSmall = cellH <= 20 || cellW <= 40;
+
+    // Adaptive font sizes
+    final double nameFontSize = isSmall ? 6.5 : 8.0;
+    final double codeFontSize = isSmall ? 6.0 : 7.0;
+    final double barcodeFontSize = isSmall ? 3.5 : 6.0;
+    final double paddingMm = isSmall ? 1.0 : 2.0;
+    final double barcodeH = isSmall ? (cellH * 0.30) : (cellH * 0.35);
+    final int nameMaxLines = allowMultiline ? 2 : (isSmall ? 1 : 2);
+    final int priceMaxLines = 1;
+
+    // Total content width (labels + gaps between them)
+    final double contentW = columns * cellW + (columns - 1) * gapMm;
+
+    // Page width: use user-specified total paper width, or auto-calc
+    final double finalPageW = pageWidthMm > 0 ? pageWidthMm : contentW;
+
+    // Page height: exactly 1 row height (prevents over-feeding)
+    final double finalPageH = cellH;
+
+    // Horizontal offset to center labels within the page
+    final double leftOffset = (finalPageW - contentW) / 2 + xOffsetMm;
+
+    print(
+      '[PrinterService] Page: ${finalPageW.toStringAsFixed(1)} x ${finalPageH.toStringAsFixed(1)} mm',
+    );
+    print(
+      '[PrinterService] Content: ${contentW.toStringAsFixed(1)} mm, leftOffset: ${leftOffset.toStringAsFixed(1)} mm',
+    );
+    print(
+      '[PrinterService] Cell: ${cellW}x${cellH} mm, gap: ${gapMm} mm, cols: $columns, copies: $copies',
+    );
+
+    // Page format — our exact dimensions, zero margins
+    final pageFormat = PdfPageFormat(
+      finalPageW * PdfPageFormat.mm,
+      finalPageH * PdfPageFormat.mm,
+      marginAll: 0,
+    );
+
+    // Build a single label cell widget
+    pw.Widget buildLabelCell() {
+      return pw.Container(
+        width: cellW * PdfPageFormat.mm,
+        height: cellH * PdfPageFormat.mm,
+        // padding: pw.EdgeInsets.all(paddingMm * PdfPageFormat.mm),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          mainAxisAlignment: pw.MainAxisAlignment.start,
+          mainAxisSize: pw.MainAxisSize.max,
+          children: [
+            pw.SizedBox(height: 2.5 * PdfPageFormat.mm),
+            // Item name
+            pw.Padding(
+              padding: pw.EdgeInsets.only(left: 1 * PdfPageFormat.mm),
+              child: pw.Text(
+                itemName,
+                style: pw.TextStyle(
+                  font: fontName,
+                  fontBold: fontBold,
+                  fontSize: nameFontSize,
+                  fontWeight: pw.FontWeight.bold,
+                ),
+                maxLines: nameMaxLines,
+                overflow: pw.TextOverflow.clip,
+                textAlign: pw.TextAlign.left,
+              ),
+            ),
+            pw.SizedBox(height: isSmall ? 0.2 : 1),
+
+            // Item code
+            pw.Padding(
+              padding: pw.EdgeInsets.only(left: 1 * PdfPageFormat.mm),
+              child: pw.Text(
+                itemCode,
+                style: pw.TextStyle(font: fontBold, fontSize: codeFontSize),
+                textAlign: pw.TextAlign.left,
+              ),
+            ),
+            pw.SizedBox(height: isSmall ? 0.2 : 0.5),
+            // Barcode — centered within full available width
+            pw.Center(
+              child: pw.BarcodeWidget(
+                barcode: pw.Barcode.code128(),
+                data: barcode,
+                drawText: false,
+                textStyle: pw.TextStyle(
+                  font: fontRegular,
+                  fontSize: barcodeFontSize,
+                ),
+                height: barcodeH * PdfPageFormat.mm,
+                width: (cellW - paddingMm * 2) * PdfPageFormat.mm,
+              ),
+            ),
+            if (price != null && price.isNotEmpty && allowPrice) ...[
+              pw.SizedBox(height: isSmall ? 0.2 : 0.5),
+              pw.Padding(
+                padding: pw.EdgeInsets.only(left: 1 * PdfPageFormat.mm),
+                child: pw.Text(
+                  'Rp $price',
+                  style: pw.TextStyle(
+                    font: fontBold,
+                    fontBold: fontBold,
+                    fontSize: codeFontSize + 0.5,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                  maxLines: priceMaxLines,
+                  overflow: pw.TextOverflow.clip,
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Build the PDF — one page per row of labels
+    final pdf = pw.Document();
+
+    // Each page = 1 row of labels. Fill all columns per copy.
+    final int totalLabels = copies * columns;
+    final int totalPages = (totalLabels + columns - 1) ~/ columns;
+
+    for (int p = 0; p < totalPages; p++) {
+      final int startIdx = p * columns;
+      final int countThisRow = (totalLabels - startIdx).clamp(0, columns);
+
+      pdf.addPage(
+        pw.Page(
+          pageFormat: pageFormat,
+          build: (pw.Context context) {
+            final cells = <pw.Widget>[];
+
+            // Left padding for centering
+            if (leftOffset > 0.5) {
+              cells.add(pw.SizedBox(width: leftOffset * PdfPageFormat.mm));
+            }
+
+            for (int c = 0; c < countThisRow; c++) {
+              if (c > 0) {
+                // Gap between columns
+                cells.add(pw.SizedBox(width: gapMm * PdfPageFormat.mm));
+              }
+              cells.add(buildLabelCell());
+            }
+
+            return pw.Row(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: cells,
+            );
+          },
+        ),
+      );
+    }
+
+    final pdfBytes = await pdf.save();
+
+    // Send to the printer using our page format
+    final result = await Printing.directPrintPdf(
+      printer: targetPrinter,
+      onLayout: (_) => pdfBytes,
+      name: 'Label-$itemCode',
+      format: pageFormat,
+      usePrinterSettings: false,
+    );
+
+    if (!result) {
+      throw PrinterException('Printer "$printerName" rejected the print job.');
+    }
+
+    print('[PrinterService] GDI print sent to "$printerName" successfully.');
+    return true;
+  }
+
+  // ── Raw print (legacy, for TSPL-compatible printers only) ────────────────
 
   /// Send raw bytes (TSPL commands) to the named printer.
+  /// NOTE: This does NOT work with Niimbot B1. Use [printLabelGdi] instead.
   static void printRaw({
     required String printerName,
     required Uint8List data,
@@ -240,6 +466,7 @@ class PrinterService {
   }
 
   /// Print raw TSPL string to the named printer.
+  /// NOTE: This does NOT work with Niimbot B1. Use [printLabelGdi] instead.
   static void printTspl({
     required String printerName,
     required String tsplCommands,

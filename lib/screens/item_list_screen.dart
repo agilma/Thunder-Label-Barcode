@@ -24,7 +24,7 @@ class _ItemListScreenState extends State<ItemListScreen> {
   String? _error;
   int _offset = 0;
   bool _hasMore = true;
-  static const _limit = 100;
+  static const _limit = 50;
 
   bool _showFilters = false;
 
@@ -70,9 +70,13 @@ class _ItemListScreenState extends State<ItemListScreen> {
       }
 
       final results = await state.apiService.fetchItems(
-        search: _searchCtrl.text.trim().isEmpty ? null : _searchCtrl.text.trim(),
+        search: _searchCtrl.text.trim().isEmpty
+            ? null
+            : _searchCtrl.text.trim(),
         brand: _brandCtrl.text.trim().isEmpty ? null : _brandCtrl.text.trim(),
-        itemGroup: _categoryCtrl.text.trim().isEmpty ? null : _categoryCtrl.text.trim(),
+        itemGroup: _categoryCtrl.text.trim().isEmpty
+            ? null
+            : _categoryCtrl.text.trim(),
         limit: _limit,
         offset: _offset,
       );
@@ -96,18 +100,18 @@ class _ItemListScreenState extends State<ItemListScreen> {
   }
 
   void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 450), () {
-      _loadItems(reset: true);
-    });
+    // Only used to trigger rebuild for clear icon visibility
+    setState(() {});
+  }
+
+  void _onFilterSelected() {
+    _loadItems(reset: true);
   }
 
   void _openPreview(Item item) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => PrintPreviewScreen(item: item),
-      ),
+      MaterialPageRoute(builder: (_) => PrintPreviewScreen(item: item)),
     );
   }
 
@@ -130,6 +134,61 @@ class _ItemListScreenState extends State<ItemListScreen> {
       const SnackBar(
         content: Text('Please configure API and printer in Settings first.'),
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _showManualPrintDialog() {
+    final nameCtrl = TextEditingController();
+    final barcodeCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Manual Print'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Item Name',
+                hintText: 'Enter name (optional)',
+              ),
+              autofocus: true,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: barcodeCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Barcode',
+                hintText: 'Enter barcode value',
+              ),
+              keyboardType: TextInputType.text,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (barcodeCtrl.text.trim().isEmpty) return;
+              final name = nameCtrl.text.trim();
+              final barcode = barcodeCtrl.text.trim();
+
+              Navigator.pop(context);
+              _openPreview(Item(
+                itemCode: barcode, // For manual print, use barcode as code
+                itemName: name.isEmpty ? 'Manual Item' : name,
+                barcode: barcode,
+              ));
+            },
+            child: const Text('Preview'),
+          ),
+        ],
       ),
     );
   }
@@ -170,7 +229,8 @@ class _ItemListScreenState extends State<ItemListScreen> {
                         },
                       ),
                   ],
-                  onChanged: _onSearchChanged,
+                  // onChanged: _onSearchChanged,
+                  onSubmitted: (_) => _loadItems(reset: true),
                 ),
               ),
               if (_showFilters)
@@ -179,26 +239,113 @@ class _ItemListScreenState extends State<ItemListScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: TextField(
-                          controller: _brandCtrl,
-                          decoration: const InputDecoration(
-                            hintText: 'Filter Brand...',
-                            prefixIcon: Icon(Icons.branding_watermark_outlined, size: 20),
-                            contentPadding: EdgeInsets.symmetric(vertical: 0),
-                          ),
-                          onChanged: _onSearchChanged,
+                        child: Autocomplete<String>(
+                          initialValue: TextEditingValue(text: _brandCtrl.text),
+                          optionsBuilder: (TextEditingValue value) async {
+                            if (value.text.isEmpty) {
+                              return await context
+                                  .read<AppState>()
+                                  .apiService
+                                  .fetchResourceList('Brand');
+                            }
+                            return await context
+                                .read<AppState>()
+                                .apiService
+                                .fetchResourceList('Brand', search: value.text);
+                          },
+                          onSelected: (String selection) {
+                            _brandCtrl.text = selection;
+                            _onFilterSelected();
+                          },
+                          fieldViewBuilder:
+                              (context, controller, focusNode, onSubmitted) {
+                                return TextField(
+                                  controller: controller,
+                                  focusNode: focusNode,
+                                  decoration: InputDecoration(
+                                    hintText: 'Filter Brand...',
+                                    prefixIcon: const Icon(
+                                      Icons.branding_watermark_outlined,
+                                      size: 20,
+                                    ),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 0,
+                                    ),
+                                    suffixIcon: controller.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(
+                                              Icons.clear,
+                                              size: 16,
+                                            ),
+                                            onPressed: () {
+                                              controller.clear();
+                                              _brandCtrl.clear();
+                                              _onFilterSelected();
+                                            },
+                                          )
+                                        : null,
+                                  ),
+                                  onSubmitted: (_) => _onFilterSelected(),
+                                );
+                              },
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: TextField(
-                          controller: _categoryCtrl,
-                          decoration: const InputDecoration(
-                            hintText: 'Filter Category...',
-                            prefixIcon: Icon(Icons.folder_outlined, size: 20),
-                            contentPadding: EdgeInsets.symmetric(vertical: 0),
+                        child: Autocomplete<String>(
+                          initialValue: TextEditingValue(
+                            text: _categoryCtrl.text,
                           ),
-                          onChanged: _onSearchChanged,
+                          optionsBuilder: (TextEditingValue value) async {
+                            if (value.text.isEmpty) {
+                              return await context
+                                  .read<AppState>()
+                                  .apiService
+                                  .fetchResourceList('Item Group');
+                            }
+                            return await context
+                                .read<AppState>()
+                                .apiService
+                                .fetchResourceList(
+                                  'Item Group',
+                                  search: value.text,
+                                );
+                          },
+                          onSelected: (String selection) {
+                            _categoryCtrl.text = selection;
+                            _onFilterSelected();
+                          },
+                          fieldViewBuilder:
+                              (context, controller, focusNode, onSubmitted) {
+                                return TextField(
+                                  controller: controller,
+                                  focusNode: focusNode,
+                                  decoration: InputDecoration(
+                                    hintText: 'Item Group...',
+                                    prefixIcon: const Icon(
+                                      Icons.folder_outlined,
+                                      size: 20,
+                                    ),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 0,
+                                    ),
+                                    suffixIcon: controller.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(
+                                              Icons.clear,
+                                              size: 16,
+                                            ),
+                                            onPressed: () {
+                                              controller.clear();
+                                              _categoryCtrl.clear();
+                                              _onFilterSelected();
+                                            },
+                                          )
+                                        : null,
+                                  ),
+                                  onSubmitted: (_) => _onFilterSelected(),
+                                );
+                              },
                         ),
                       ),
                     ],
@@ -209,6 +356,11 @@ class _ItemListScreenState extends State<ItemListScreen> {
         ),
       ),
       body: _buildBody(colorScheme),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _showManualPrintDialog,
+        tooltip: 'Manual Print',
+        child: const Icon(Icons.print_outlined),
+      ),
     );
   }
 
@@ -220,8 +372,11 @@ class _ItemListScreenState extends State<ItemListScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.cloud_off_outlined,
-                  size: 56, color: colorScheme.error),
+              Icon(
+                Icons.cloud_off_outlined,
+                size: 56,
+                color: colorScheme.error,
+              ),
               const SizedBox(height: 12),
               Text(
                 'Failed to load items',
@@ -231,10 +386,9 @@ class _ItemListScreenState extends State<ItemListScreen> {
               Text(
                 _error!,
                 textAlign: TextAlign.center,
-                style: Theme.of(context)
-                    .textTheme
-                    .bodySmall
-                    ?.copyWith(color: colorScheme.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 20),
               FilledButton.icon(
@@ -260,10 +414,19 @@ class _ItemListScreenState extends State<ItemListScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.inventory_2_outlined,
-                size: 56, color: colorScheme.outline),
+            Icon(
+              Icons.inventory_2_outlined,
+              size: 56,
+              color: colorScheme.outline,
+            ),
             const SizedBox(height: 12),
             const Text('No items found'),
+            const SizedBox(height: 20),
+            OutlinedButton.icon(
+              onPressed: _showManualPrintDialog,
+              icon: const Icon(Icons.edit_note),
+              label: const Text('Manual Print'),
+            ),
           ],
         ),
       );
@@ -319,9 +482,10 @@ class _ItemSkeletonCardState extends State<_ItemSkeletonCard>
       vsync: this,
       duration: const Duration(milliseconds: 1000),
     )..repeat(reverse: true);
-    _anim = Tween<double>(begin: 0.2, end: 0.5).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-    );
+    _anim = Tween<double>(
+      begin: 0.2,
+      end: 0.5,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
   }
 
   @override
@@ -337,13 +501,17 @@ class _ItemSkeletonCardState extends State<_ItemSkeletonCard>
     return AnimatedBuilder(
       animation: _anim,
       builder: (context, child) {
-        final shimmerColor = colorScheme.outlineVariant.withOpacity(_anim.value);
+        final shimmerColor = colorScheme.outlineVariant.withValues(
+          alpha: _anim.value,
+        );
         return Card(
           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: colorScheme.outlineVariant.withOpacity(0.3)),
+            side: BorderSide(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.3),
+            ),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

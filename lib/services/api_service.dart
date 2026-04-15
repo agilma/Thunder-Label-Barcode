@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/item.dart';
@@ -93,28 +94,29 @@ class ApiService {
 
     if (search != null && search.isNotEmpty) {
       final parentList = await _fetchParentsFromHistory(search);
-      
+
       final orList = <dynamic>[
         ['item_name', 'like', '%$search%'],
         ['item_code', 'like', '%$search%'],
       ];
-      
+
       if (parentList.isNotEmpty) {
         orList.add(['name', 'in', parentList]);
       }
-      
+
       orFilters = orList;
     }
 
     if (brand != null && brand.isNotEmpty) {
-      filters.add(['brand', 'like', '%$brand%']);
+      filters.add(['brand', '=', brand]);
     }
     if (itemGroup != null && itemGroup.isNotEmpty) {
-      filters.add(['item_group', 'like', '%$itemGroup%']);
+      filters.add(['item_group', '=', itemGroup]);
     }
 
     final params = <String, dynamic>{
       'fields': jsonEncode([
+        'name',
         'item_code',
         'item_name',
         'description',
@@ -132,7 +134,7 @@ class ApiService {
     if (filters.isNotEmpty) {
       params['filters'] = jsonEncode(filters);
     }
-    
+
     if (orFilters != null) {
       params['or_filters'] = jsonEncode(orFilters);
     }
@@ -157,21 +159,99 @@ class ApiService {
       final body = jsonDecode(res.body) as Map<String, dynamic>;
       final data = body['data'] as List<dynamic>? ?? [];
 
-      // Fetch detailed item info (including barcodes) for each item
+      if (data.isEmpty) return [];
+
+      // OPTIMIZATION: Batch fetch barcodes for all items in 1 call instead of 50
+      final itemCodes = data.map((d) => d['name']?.toString() ?? d['item_code'].toString()).toList();
+      final barcodesMap = await _fetchBarcodesInBatch(itemCodes);
+
       final items = <Item>[];
       for (final d in data) {
-        try {
-          final detail = await fetchItemDetail(d['name']?.toString() ?? d['item_code'].toString());
-          items.add(detail);
-        } catch (_) {
-          items.add(Item.fromJson(d as Map<String, dynamic>));
+        final code = d['name']?.toString() ?? d['item_code'].toString();
+        final Map<String, dynamic> itemJson = Map.from(d as Map<String, dynamic>);
+        
+        // Inject the barcode we found in batch
+        if (barcodesMap.containsKey(code)) {
+          itemJson['barcode'] = barcodesMap[code];
         }
+        
+        items.add(Item.fromJson(itemJson));
       }
       return items;
     } catch (e) {
       print('Network or API Error: $e');
       rethrow;
     }
+  }
+
+  /// Batch fetch barcodes for a list of item codes
+  Future<Map<String, String>> _fetchBarcodesInBatch(List<String> itemCodes) async {
+    if (itemCodes.isEmpty) return {};
+
+    final params = {
+      'fields': jsonEncode(['parent', 'barcode']),
+      'filters': jsonEncode([
+        ['parent', 'in', itemCodes]
+      ]),
+      'limit': '1000',
+    };
+
+    final uri = Uri.parse('$_baseUrl/api/resource/Item Barcode')
+        .replace(queryParameters: params);
+
+    try {
+      final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = body['data'] as List<dynamic>? ?? [];
+        
+        final map = <String, String>{};
+        for (final d in data) {
+          final parent = d['parent']?.toString();
+          final barcode = d['barcode']?.toString();
+          if (parent != null && barcode != null) {
+            // Keep first barcode found per item
+            if (!map.containsKey(parent)) {
+              map[parent] = barcode;
+            }
+          }
+        }
+        return map;
+      }
+    } catch (e) {
+      print('Batch barcode error: $e');
+    }
+    return {};
+  }
+
+  /// Fetch names from any ERPNext resource for filter suggestions
+  Future<List<String>> fetchResourceList(String doctype, {String? search}) async {
+    final params = <String, dynamic>{
+      'fields': jsonEncode(['name']),
+      'limit': '20',
+      'order_by': 'name asc',
+    };
+
+    if (search != null && search.isNotEmpty) {
+      params['filters'] = jsonEncode([
+        ['name', 'like', '%$search%']
+      ]);
+    }
+
+    final uri = Uri.parse('$_baseUrl/api/resource/$doctype')
+        .replace(queryParameters: params);
+
+    try {
+      final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = body['data'] as List<dynamic>? ?? [];
+        return data.map((d) => d['name']?.toString() ?? '').where((s) => s.isNotEmpty).toList();
+      }
+    } catch (e) {
+      print('fetchResourceList error ($doctype): $e');
+    }
+    return [];
   }
 
   /// Fetch single item detail including barcodes child table.
@@ -222,6 +302,36 @@ class ApiService {
     if (itemCode == null) return null;
 
     return fetchItemDetail(itemCode);
+  }
+
+  /// Fetch price for an item from 'Item Price' resource.
+  Future<double?> fetchItemPrice(String itemCode) async {
+    final params = {
+      'fields': jsonEncode(['price_list_rate']),
+      'filters': jsonEncode([
+        ['item_code', '=', itemCode],
+        ['price_list', '=', 'Standard Selling'],
+        ['selling', '=', 1],
+      ]),
+      'limit': '1',
+    };
+
+    final uri = Uri.parse('$_baseUrl/api/resource/Item Price')
+        .replace(queryParameters: params);
+
+    try {
+      final res = await http.get(uri, headers: _headers).timeout(const Duration(seconds: 10));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final data = body['data'] as List<dynamic>?;
+        if (data != null && data.isNotEmpty) {
+          return double.tryParse(data.first['price_list_rate']?.toString() ?? '');
+        }
+      }
+    } catch (e) {
+      print('fetchItemPrice error: $e');
+    }
+    return null;
   }
 }
 

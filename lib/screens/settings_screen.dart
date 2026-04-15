@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../providers/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -22,6 +23,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _labelColumns = 1;
   int _darkness = 8;
   double _speed = 4;
+  String _printMode = 'tspl';
+  double _labelGap = 2;
+  double _pageWidth = 0;
+  double _xOffset = 0;
+  bool _allowMultiline = false;
+  bool _allowPrice = false;
+  String _version = '';
+
+  bool _showSecret = false;
 
   bool _testing = false;
   bool _saving = false;
@@ -35,12 +45,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _urlCtrl = TextEditingController(text: state.baseUrl);
     _keyCtrl = TextEditingController(text: state.apiKey);
     _secretCtrl = TextEditingController(text: state.apiSecret);
-    _selectedPrinter = state.selectedPrinter.isEmpty ? null : state.selectedPrinter;
+    _selectedPrinter = state.selectedPrinter.isEmpty
+        ? null
+        : state.selectedPrinter;
     _labelWidth = state.labelWidth;
     _labelHeight = state.labelHeight;
     _labelColumns = state.labelColumns;
     _darkness = state.darkness;
     _speed = state.printSpeed;
+    _printMode = state.printMode;
+    _labelGap = state.labelGap;
+    _pageWidth = state.pageWidth;
+    _xOffset = state.xOffset;
+    _allowMultiline = state.allowMultiline;
+    _allowPrice = state.allowPrice;
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    final info = await PackageInfo.fromPlatform();
+    setState(() {
+      _version = '${info.version}+${info.buildNumber}';
+    });
   }
 
   @override
@@ -69,7 +95,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _testing = false;
       _testSuccess = ok;
-      _testResult = ok ? 'Connection successful ✓' : 'Connection failed – check URL and credentials.';
+      _testResult = ok
+          ? 'Connection successful ✓'
+          : 'Connection failed – check URL and credentials.';
     });
   }
 
@@ -78,16 +106,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     setState(() => _saving = true);
     await context.read<AppState>().saveSettings(
-          baseUrl: _urlCtrl.text.trim(),
-          apiKey: _keyCtrl.text.trim(),
-          apiSecret: _secretCtrl.text.trim(),
-          printer: _selectedPrinter ?? '',
-          width: _labelWidth,
-          height: _labelHeight,
-          columns: _labelColumns,
-          darkness: _darkness,
-          speed: _speed,
-        );
+      baseUrl: _urlCtrl.text.trim(),
+      apiKey: _keyCtrl.text.trim(),
+      apiSecret: _secretCtrl.text.trim(),
+      printer: _selectedPrinter ?? '',
+      width: _labelWidth,
+      height: _labelHeight,
+      columns: _labelColumns,
+      darkness: _darkness,
+      speed: _speed,
+      printMode: _printMode,
+      labelGap: _labelGap,
+      pageWidth: _pageWidth,
+      xOffset: _xOffset,
+      multiline: _allowMultiline,
+      price: _allowPrice,
+    );
 
     setState(() => _saving = false);
     if (mounted) {
@@ -119,10 +153,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             )
           else
-            FilledButton.tonal(
-              onPressed: _save,
-              child: const Text('Save'),
-            ),
+            FilledButton.tonal(onPressed: _save, child: const Text('Save')),
           const SizedBox(width: 12),
         ],
       ),
@@ -132,17 +163,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: const EdgeInsets.all(20),
           children: [
             // ── ERPNext API ────────────────────────────────────────────────
-            _sectionHeader('ERPNext API', Icons.cloud_outlined),
+            _sectionHeader('Setup API', Icons.cloud_outlined),
             const SizedBox(height: 12),
             TextFormField(
               controller: _urlCtrl,
               decoration: const InputDecoration(
-                labelText: 'Base URL',
-                hintText: 'https://your-site.erpnext.com',
+                labelText: 'Base URL Dashboard',
+                hintText: 'https://domain.com',
                 prefixIcon: Icon(Icons.link),
               ),
-              validator: (v) =>
-                  (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
             ),
             const SizedBox(height: 12),
             TextFormField(
@@ -151,19 +181,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 labelText: 'API Key',
                 prefixIcon: Icon(Icons.key_outlined),
               ),
-              validator: (v) =>
-                  (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
             ),
             const SizedBox(height: 12),
             TextFormField(
               controller: _secretCtrl,
-              obscureText: true,
-              decoration: const InputDecoration(
+              obscureText: !_showSecret,
+              decoration: InputDecoration(
                 labelText: 'API Secret',
-                prefixIcon: Icon(Icons.lock_outline),
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _showSecret
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                  ),
+                  onPressed: () => setState(() => _showSecret = !_showSecret),
+                ),
               ),
-              validator: (v) =>
-                  (v == null || v.isEmpty) ? 'Required' : null,
+              validator: (v) => (v == null || v.isEmpty) ? 'Required' : null,
             ),
             const SizedBox(height: 12),
             Row(
@@ -173,7 +209,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2))
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
                       : const Icon(Icons.wifi_outlined),
                   label: const Text('Test Connection'),
                   onPressed: _testing ? null : _testConnection,
@@ -225,6 +262,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+
+            // Print mode selector
+            DropdownButtonFormField<String>(
+              value: _printMode,
+              decoration: const InputDecoration(
+                labelText: 'Print Mode',
+                prefixIcon: Icon(Icons.settings_ethernet_outlined),
+                helperText: 'TSPL: Postek, TSC, Godex | GDI: Niimbot, others',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'tspl',
+                  child: Text('TSPL (Raw Command)'),
+                ),
+                DropdownMenuItem(
+                  value: 'gdi',
+                  child: Text('GDI (Image/Driver)'),
+                ),
+              ],
+              onChanged: (v) => setState(() => _printMode = v ?? 'tspl'),
+            ),
 
             const SizedBox(height: 28),
             const Divider(),
@@ -264,20 +323,86 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<int>(
-              value: _labelColumns,
+              initialValue: _labelColumns,
               decoration: const InputDecoration(
                 labelText: 'Per-row Layout (Columns)',
                 prefixIcon: Icon(Icons.view_column_outlined),
               ),
               items: [1, 2, 3]
-                  .map((c) => DropdownMenuItem(value: c, child: Text('$c Column${c > 1 ? 's' : ''}')))
+                  .map(
+                    (c) => DropdownMenuItem(
+                      value: c,
+                      child: Text('$c Column${c > 1 ? 's' : ''}'),
+                    ),
+                  )
                   .toList(),
               onChanged: (v) => setState(() => _labelColumns = v ?? 1),
             ),
-
-            const SizedBox(height: 28),
-            const Divider(),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    initialValue: _labelGap.toString(),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Label Gap (mm)',
+                      suffixText: 'mm',
+                      helperText: 'Space between labels',
+                    ),
+                    onChanged: (v) =>
+                        _labelGap = double.tryParse(v) ?? _labelGap,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextFormField(
+                    initialValue: _pageWidth > 0 ? _pageWidth.toString() : '',
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Total Paper Width (mm)',
+                      suffixText: 'mm',
+                      hintText: 'Auto',
+                      helperText: '0 or empty = auto',
+                    ),
+                    onChanged: (v) => _pageWidth = double.tryParse(v) ?? 0,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              initialValue: _xOffset.toString(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Manual X-Offset (mm)',
+                suffixText: 'mm',
+                helperText: 'Positive = move right, Negative = move left',
+                prefixIcon: Icon(Icons.horizontal_distribute_outlined),
+              ),
+              onChanged: (v) => _xOffset = double.tryParse(v) ?? _xOffset,
+            ),
+            const SizedBox(height: 16),
+            SwitchListTile(
+              title: const Text('Print Name 2 Lines'),
+              subtitle: const Text('Allow more vertical space if text is long'),
+              value: _allowMultiline,
+              onChanged: (v) => setState(() {
+                _allowMultiline = v;
+                if (v) _allowPrice = false;
+              }),
+              contentPadding: EdgeInsets.zero,
+            ),
+            SwitchListTile(
+              title: const Text('Print Price'),
+              subtitle: const Text('Allow price if label with price'),
+              value: _allowPrice,
+              onChanged: (v) => setState(() {
+                _allowPrice = v;
+                if (v) _allowMultiline = false;
+              }),
+              contentPadding: EdgeInsets.zero,
+            ),
 
             // ── Print quality ──────────────────────────────────────────────
             _sectionHeader('Print Quality', Icons.tune_outlined),
@@ -320,11 +445,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 SizedBox(
                   width: 28,
-                  child: Text(_speed.toStringAsFixed(0), textAlign: TextAlign.right),
+                  child: Text(
+                    _speed.toStringAsFixed(0),
+                    textAlign: TextAlign.right,
+                  ),
                 ),
               ],
             ),
 
+            const SizedBox(height: 16),
+            Center(
+              child: Text(
+                'Version $_version',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.outline,
+                ),
+              ),
+            ),
             const SizedBox(height: 32),
           ],
         ),
@@ -340,10 +477,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(width: 8),
         Text(
           title,
-          style: Theme.of(context)
-              .textTheme
-              .titleMedium
-              ?.copyWith(fontWeight: FontWeight.bold, color: colorScheme.primary),
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: colorScheme.primary,
+          ),
         ),
       ],
     );

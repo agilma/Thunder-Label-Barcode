@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:intl/intl.dart';
 import '../models/item.dart';
 import '../providers/app_state.dart';
 import '../services/printer_service.dart';
@@ -26,16 +27,45 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
   String? _printError;
   bool _printSuccess = false;
 
+  double? _realtimePrice;
+  bool _loadingPrice = false;
+
   @override
   void initState() {
     super.initState();
+    _fetchPrice();
     if (widget.autoPrint) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _print());
     }
   }
 
+  Future<void> _fetchPrice() async {
+    // Stick with manual print data if it's not a real ERPNext item
+    if (widget.item.itemCode == widget.item.barcode && widget.item.itemGroup == null) {
+      return; 
+    }
+
+    setState(() => _loadingPrice = true);
+    try {
+      final price = await context.read<AppState>().apiService.fetchItemPrice(widget.item.itemCode);
+      if (mounted) {
+        setState(() {
+          _realtimePrice = price;
+          _loadingPrice = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _loadingPrice = false);
+    }
+  }
+
   String get _barcodeVal => widget.item.barcode ?? widget.item.itemCode;
-  String get _priceVal => widget.item.standardRate?.toStringAsFixed(0) ?? '';
+  String get _priceVal {
+    final format = NumberFormat.decimalPattern('id');
+    if (_realtimePrice != null) return format.format(_realtimePrice);
+    if (widget.item.standardRate != null) return format.format(widget.item.standardRate);
+    return '';
+  }
 
   Future<void> _print() async {
     final state = context.read<AppState>();
@@ -56,24 +86,47 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
     });
 
     try {
-      final tspl = TsplBuilder.buildItemLabel(
-        itemCode: widget.item.itemCode,
-        itemName: widget.item.itemName,
-        barcode: _barcodeVal.trim(),
-        price: _priceVal.isEmpty ? null : _priceVal,
-        widthMm: state.labelWidth,
-        heightMm: state.labelHeight,
-        columns: state.labelColumns,
-        copies: _copies,
-        speed: state.printSpeed,
-        darkness: state.darkness,
-      );
+      if (state.printMode == 'tspl') {
+        // TSPL raw commands — for Postek, TSC, Godex, etc.
+        final tspl = TsplBuilder.buildItemLabel(
+          itemCode: widget.item.itemCode,
+          itemName: widget.item.itemName,
+          barcode: _barcodeVal.trim(),
+          price: _priceVal.isEmpty ? null : _priceVal,
+          widthMm: state.labelWidth,
+          heightMm: state.labelHeight,
+          columns: state.labelColumns,
+          copies: _copies,
+          speed: state.printSpeed,
+          darkness: state.darkness,
+          allowMultiline: state.allowMultiline,
+          allowPrice: state.allowPrice,
+        );
 
-      PrinterService.printTspl(
-        printerName: state.selectedPrinter,
-        tsplCommands: tspl,
-        docName: 'Label-${widget.item.itemCode}',
-      );
+        PrinterService.printTspl(
+          printerName: state.selectedPrinter,
+          tsplCommands: tspl,
+          docName: 'Label-${widget.item.itemCode}',
+        );
+      } else {
+        // GDI image-based — for Niimbot and other non-TSPL printers
+        await PrinterService.printLabelGdi(
+          printerName: state.selectedPrinter,
+          itemCode: widget.item.itemCode,
+          itemName: widget.item.itemName,
+          barcode: _barcodeVal.trim(),
+          price: _priceVal.isEmpty ? null : _priceVal,
+          widthMm: state.labelWidth,
+          heightMm: state.labelHeight,
+          columns: state.labelColumns,
+          copies: _copies,
+          gapMm: state.labelGap,
+          pageWidthMm: state.pageWidth,
+          xOffsetMm: state.xOffset,
+          allowMultiline: state.allowMultiline,
+          allowPrice: state.allowPrice,
+        );
+      }
 
       setState(() {
         _printing = false;
@@ -94,6 +147,7 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
         barcode: _barcodeVal,
         itemGroup: widget.item.itemGroup,
         uom: widget.item.uom,
+        standardRate: _realtimePrice ?? widget.item.standardRate,
       );
 
   @override
@@ -138,7 +192,18 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
                 const SizedBox(height: 16),
                 _buildInfoRow('Category', widget.item.itemGroup ?? '-', Icons.folder_outlined),
                 const SizedBox(height: 16),
-                _buildInfoRow('Selling Price', _priceVal.isNotEmpty ? 'Rp $_priceVal' : '-', Icons.payments_outlined),
+                _buildInfoRow(
+                  'Selling Price',
+                  _loadingPrice ? 'Loading...' : (_priceVal.isNotEmpty ? 'Rp $_priceVal' : '-'),
+                  Icons.payments_outlined,
+                  trailing: _loadingPrice
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : null,
+                ),
 
                 const SizedBox(height: 24),
                 const Divider(),
@@ -283,7 +348,7 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
     );
   }
 
-  Widget _buildInfoRow(String label, String value, IconData icon) {
+  Widget _buildInfoRow(String label, String value, IconData icon, {Widget? trailing}) {
     final colorScheme = Theme.of(context).colorScheme;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,9 +364,16 @@ class _PrintPreviewScreenState extends State<PrintPreviewScreen> {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
               const SizedBox(height: 2),
-              Text(
-                value,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      value,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (trailing != null) trailing,
+                ],
               ),
             ],
           ),

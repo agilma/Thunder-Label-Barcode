@@ -1,3 +1,4 @@
+// ignore_for_file: avoid_print
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -16,6 +17,12 @@ class AppState extends ChangeNotifier {
   static const _kLabelColumns = 'setting_label_columns';
   static const _kDarkness = 'setting_darkness';
   static const _kSpeed = 'setting_speed';
+  static const _kPrintMode = 'setting_print_mode';
+  static const _kLabelGap = 'setting_label_gap';
+  static const _kPageWidth = 'setting_page_width';
+  static const _kXOffset = 'setting_x_offset';
+  static const _kMultiline = 'setting_multiline';
+  static const _kPrice = 'setting_price';
 
   // ── Settings fields ────────────────────────────────────────────────────────
   String baseUrl = '';
@@ -27,6 +34,12 @@ class AppState extends ChangeNotifier {
   int labelColumns = 1;
   int darkness = 8;
   double printSpeed = 4;
+  String printMode = 'tspl';
+  double labelGap = 2; // gap between labels in mm
+  double pageWidth = 0; // total paper width in mm (0 = auto-calculate)
+  double xOffset = 0; // manual X offset in mm
+  bool allowMultiline = false; // allow item name and price to be 2 lines
+  bool allowPrice = false;
 
   // ── API service ────────────────────────────────────────────────────────────
   late ApiService apiService;
@@ -68,6 +81,12 @@ class AppState extends ChangeNotifier {
         labelColumns = (map[_kLabelColumns] ?? 1).toInt();
         darkness = (map[_kDarkness] ?? 8).toInt();
         printSpeed = (map[_kSpeed] ?? 4).toDouble();
+        printMode = map[_kPrintMode]?.toString() ?? 'tspl';
+        labelGap = (map[_kLabelGap] ?? 2).toDouble();
+        pageWidth = (map[_kPageWidth] ?? 0).toDouble();
+        xOffset = (map[_kXOffset] ?? 0).toDouble();
+        allowMultiline = map[_kMultiline] ?? false;
+        allowPrice = map[_kPrice] ?? false;
       }
     } catch (e) {
       print('Error loading settings from file: $e');
@@ -94,6 +113,12 @@ class AppState extends ChangeNotifier {
     required int columns,
     required int darkness,
     required double speed,
+    required String printMode,
+    required double labelGap,
+    required double pageWidth,
+    required double xOffset,
+    bool? multiline,
+    bool? price,
   }) async {
     try {
       final map = {
@@ -106,6 +131,12 @@ class AppState extends ChangeNotifier {
         _kLabelColumns: columns,
         _kDarkness: darkness,
         _kSpeed: speed,
+        _kPrintMode: printMode,
+        _kLabelGap: labelGap,
+        _kPageWidth: pageWidth,
+        _kXOffset: xOffset,
+        _kMultiline: multiline ?? allowMultiline,
+        _kPrice: price ?? allowPrice,
       };
       await _settingsFile.writeAsString(jsonEncode(map));
     } catch (e) {
@@ -121,6 +152,12 @@ class AppState extends ChangeNotifier {
     labelColumns = columns;
     this.darkness = darkness;
     printSpeed = speed;
+    this.printMode = printMode;
+    this.labelGap = labelGap;
+    this.pageWidth = pageWidth;
+    this.xOffset = xOffset;
+    if (multiline != null) allowMultiline = multiline;
+    if (price != null) allowPrice = price;
 
     apiService.configure(
       baseUrl: baseUrl,
