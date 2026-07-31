@@ -9,6 +9,11 @@ class ApiService {
   String _apiKey;
   String _apiSecret;
 
+  // ── App identity (for "App" header sent with every request) ────────────────
+  // Keep this in sync with the `version:` field in pubspec.yaml.
+  static const String _appName = 'MurniBA-Web';
+  static const String _appVersion = '1.0.2';
+
   ApiService({
     required String baseUrl,
     required String apiKey,
@@ -37,6 +42,7 @@ class ApiService {
     'Authorization': 'token $_apiKey:$_apiSecret',
     'Content-Type': 'application/json',
     'Accept': 'application/json',
+    'App': '$_appName:$_appVersion',
   };
 
   // ── Connectivity ──────────────────────────────────────────────────────────
@@ -169,12 +175,12 @@ class ApiService {
       for (final d in data) {
         final code = d['name']?.toString() ?? d['item_code'].toString();
         final Map<String, dynamic> itemJson = Map.from(d as Map<String, dynamic>);
-        
+
         // Inject the barcode we found in batch
         if (barcodesMap.containsKey(code)) {
           itemJson['barcode'] = barcodesMap[code];
         }
-        
+
         items.add(Item.fromJson(itemJson));
       }
       return items;
@@ -204,7 +210,7 @@ class ApiService {
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         final data = body['data'] as List<dynamic>? ?? [];
-        
+
         final map = <String, String>{};
         for (final d in data) {
           final parent = d['parent']?.toString();
