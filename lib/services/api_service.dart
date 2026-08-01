@@ -9,9 +9,9 @@ class ApiService {
   String _apiKey;
   String _apiSecret;
 
-  // ── App identity (for "App" header sent with every request) ────────────────
+  // ── App identity (for "ThunderApp" header sent with every request) ─────────
   // Keep this in sync with the `version:` field in pubspec.yaml.
-  static const String _appName = 'MurniBA-Web';
+  static const String _appName = 'Thunder-Label-Barcode';
   static const String _appVersion = '1.0.2';
 
   ApiService({
@@ -42,7 +42,7 @@ class ApiService {
     'Authorization': 'token $_apiKey:$_apiSecret',
     'Content-Type': 'application/json',
     'Accept': 'application/json',
-    'App': '$_appName:$_appVersion',
+    'ThunderApp': '$_appName:$_appVersion',
   };
 
   // ── Connectivity ──────────────────────────────────────────────────────────
